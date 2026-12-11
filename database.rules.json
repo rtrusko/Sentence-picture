@@ -1,0 +1,13 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "spg": {
+      "$key": {
+        ".read": true,
+        ".write": "newData.exists()",
+        ".validate": "newData.hasChild('enc') && newData.child('enc').isString()"
+      }
+    }
+  }
+}

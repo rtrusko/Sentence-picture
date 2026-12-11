@@ -209,9 +209,14 @@ const COLORS = ['#121212','#8B4513','#E8291C','#22A63E','#FF8A1F','#1468D6','#FF
 const SIZES = [2,5,10,20];
 const MAX_PANES = 6;
 
-/* >>> your Pantry (getpantry.cloud) <<< */
+/* >>> storage <<<
+   FIREBASE_DB: your Firebase Realtime Database URL (preferred, set this).
+   PANTRY_ID: old getpantry.cloud storage, used only when FIREBASE_DB is empty. */
+const FIREBASE_DB = '';
 const PANTRY_ID = 'a64ed0ed-aef9-4cdb-a718-8380fc5b7f8b';
-const usePantry = /^[A-Za-z0-9\-]{20,}$/.test(PANTRY_ID);
+const useFirebase = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(firebaseio\.com|firebasedatabase\.app)\/?$/i.test(FIREBASE_DB);
+const usePantry = useFirebase || /^[A-Za-z0-9\-]{20,}$/.test(PANTRY_ID);  // "storage is configured"
+const STORE_NAME = useFirebase ? 'Firebase' : 'Pantry';
 const INDEX_BASKET = 'spgindex';
 const PANTRY_BASE = 'https://getpantry.cloud/apiv1/pantry/';
 
@@ -329,7 +334,21 @@ async function unpackState(text){
 }
 
 /* ---------- Pantry storage ---------- */
-function pantryUrl(basket){ return PANTRY_BASE + PANTRY_ID + '/basket/' + basket; }
+function pantryUrl(basket){
+  if(useFirebase) return FIREBASE_DB.replace(/\/$/,'') + '/spg/' + basket + '.json';
+  return PANTRY_BASE + PANTRY_ID + '/basket/' + basket;
+}
+/* fetch that gives up instead of hanging when the service is down */
+function fetchT(url, opts, ms){
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const t = ctl ? setTimeout(()=>ctl.abort(), ms || 15000) : null;
+  return fetch(url, Object.assign({}, opts||{}, ctl ? {signal: ctl.signal} : {}))
+    .finally(()=>{ if(t) clearTimeout(t); });
+}
+function netWhy(e){
+  const m = e && e.name === 'AbortError' ? 'no answer after 15 seconds' : (e && e.message ? e.message : 'no response');
+  return 'the storage service didn\u2019t answer (' + m + '). It may be down, or this network may be blocking it';
+}
 function randId(){ let s=''; const A='abcdefghjkmnpqrstuvwxyz23456789'; for(let i=0;i<12;i++) s+=A[Math.floor(Math.random()*A.length)]; return s; }
 /* last network outcome, so the screen can say WHY a save or load failed */
 let lastNet = {ok:true, what:''};
@@ -337,23 +356,23 @@ function noteNet(ok, what){ lastNet = {ok, what}; }
 async function basketGet(b){
   if(!usePantry) return null;
   try{
-    const r = await fetch(pantryUrl(b), {cache:'no-store'});
-    if(r.ok){ noteNet(true,''); return await r.json(); }
+    const r = await fetchT(pantryUrl(b), {cache:'no-store'});
+    if(r.ok){ noteNet(true,''); return await r.json(); }   // Firebase returns null for a missing record
     const txt = (await r.text().catch(()=>'')).slice(0,120);
     if(r.status===400 && /not\s*found|does not exist|no basket/i.test(txt)){ noteNet(true,''); return null; }
     noteNet(false, 'the lake answered ' + r.status + (txt?': '+txt:''));
     return null;
-  }catch(e){ noteNet(false, 'this network is blocking the lake (' + (e && e.message ? e.message : 'no response') + ')'); return null; }
+  }catch(e){ noteNet(false, netWhy(e)); return null; }
 }
 async function basketPost(b, obj){
   if(!usePantry) return false;
   try{
-    const r = await fetch(pantryUrl(b), {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(obj)});
+    const r = await fetchT(pantryUrl(b), {method: useFirebase ? 'PUT' : 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(obj)}, 30000);
     if(r.ok){ noteNet(true,''); return true; }
     const txt = (await r.text().catch(()=>'')).slice(0,120);
     noteNet(false, 'the lake answered ' + r.status + (txt?': '+txt:''));
     return false;
-  }catch(e){ noteNet(false, 'this network is blocking the lake (' + (e && e.message ? e.message : 'no response') + ')'); return false; }
+  }catch(e){ noteNet(false, netWhy(e)); return false; }
 }
 async function storeState(state){
   const id = randId();
@@ -739,7 +758,8 @@ async function loadHome(){
   if(!$('#paperHint')) return; // navigated away
   if(games==='badkey'){ wrongPassword(); return; }
   if(!lastNet.ok){
-    hint.innerHTML = `<b>Can\u2019t reach the lake right now.</b> ${esc(lastNet.what)}.<br>In-flight and hotel wifi usually cause this. Try again on cellular or home wifi.`;
+    const why = lastNet.what ? lastNet.what.charAt(0).toUpperCase() + lastNet.what.slice(1) : 'No answer';
+    hint.innerHTML = `<b>Can\u2019t reach the lake right now.</b> ${esc(why)}. Tap Try again in a bit.`;
     btn.textContent='Try again'; btn.disabled=false; btn.onclick=()=>render();
     list.textContent='Past games will show up once the lake is reachable.';
     return;
@@ -1140,12 +1160,11 @@ async function runStorageCheck(){
   const out = $('#chk'); const log = t=>{ out.textContent += t + '\n'; };
   log('Page: ' + location.origin + location.pathname);
   log('Network: ' + (navigator.onLine ? 'online' : 'OFFLINE'));
-  log('Pantry ID set: ' + (usePantry ? 'yes' : 'NO'));
-  const base = PANTRY_BASE + PANTRY_ID;
+  log('Storage: ' + STORE_NAME + (useFirebase ? ' (' + FIREBASE_DB.replace(/^https:\/\//,'').replace(/\/$/,'') + ')' : (usePantry ? '' : ' NOT SET')));
   const step = async (label, url, opts)=>{
     const t0 = performance.now();
     try{
-      const r = await fetch(url, Object.assign({cache:'no-store'}, opts||{}));
+      const r = await fetchT(url, Object.assign({cache:'no-store'}, opts||{}));
       const body = (await r.text().catch(()=>'')).replace(/\s+/g,' ').slice(0,160);
       log(`${label}: ${r.status} ${r.statusText} (${Math.round(performance.now()-t0)} ms)${body ? '\n   ' + body : ''}`);
       return r.ok;
@@ -1154,11 +1173,11 @@ async function runStorageCheck(){
       return false;
     }
   };
-  await step('1. Pantry details', base);
-  const id = 'spgcheck' + Date.now().toString(36);
-  await step('2. Save test', base + '/basket/' + id, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({check:true, t:Date.now()})});
-  await step('3. Read it back', base + '/basket/' + id);
-  await step('4. Game list', base + '/basket/' + INDEX_BASKET);
+  const id = 'check' + Date.now().toString(36);
+  if(!useFirebase) await step('1. Pantry details', PANTRY_BASE + PANTRY_ID);
+  await step((useFirebase?'1':'2') + '. Save test', pantryUrl(id), {method: useFirebase ? 'PUT' : 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({enc:'check', t:Date.now()})});
+  await step((useFirebase?'2':'3') + '. Read it back', pantryUrl(id));
+  await step((useFirebase?'3':'4') + '. Game list', pantryUrl(INDEX_BASKET));
   log('\nDone. Screenshot this whole box and send it over.');
 }
 
