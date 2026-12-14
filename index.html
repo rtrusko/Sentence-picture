@@ -212,7 +212,7 @@ const MAX_PANES = 6;
 /* >>> storage <<<
    FIREBASE_DB: your Firebase Realtime Database URL (preferred, set this).
    PANTRY_ID: old getpantry.cloud storage, used only when FIREBASE_DB is empty. */
-const FIREBASE_DB = '';
+const FIREBASE_DB = 'https://sentence-picture-default-rtdb.firebaseio.com';
 const PANTRY_ID = 'a64ed0ed-aef9-4cdb-a718-8380fc5b7f8b';
 const useFirebase = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(firebaseio\.com|firebasedatabase\.app)\/?$/i.test(FIREBASE_DB);
 const usePantry = useFirebase || /^[A-Za-z0-9\-]{20,}$/.test(PANTRY_ID);  // "storage is configured"
